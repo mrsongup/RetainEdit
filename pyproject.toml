@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retainedit"
+version = "0.1.0"
+description = "Spatial and frequency-aware source reuse for retinal lesion editing with Qwen-Image-Edit"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-RetainEdit-Noncommercial-Academic-Research"
+license-files = ["LICENSE"]
+dynamic = ["dependencies"]
+
+[project.scripts]
+retainedit = "retainedit.cli:main"
+
+[project.urls]
+Repository = "https://github.com/mrsongup/RetainEdit"
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["retainedit", "retainedit.*"]
+
+[tool.ruff]
+line-length = 100

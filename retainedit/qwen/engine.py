@@ -6,10 +6,10 @@ from contextlib import nullcontext
 import torch
 from PIL import Image
 
-from learnedhook import LearnedReuse
-from probe import SameStateProbe
-from runtime import KEEP, MODEL, REVISION, complete, completed, save
-from statebridge import pack
+from ..artifacts import complete, completed, save
+from ..config import GUIDANCE_SCALE, INFERENCE_STEPS, KEEP, MODEL, REFRESH_STEPS, REVISION
+from .latents import pack
+from .sampling import SamplingHook
 
 
 @torch.no_grad()
@@ -31,9 +31,13 @@ def encode_cases(cases, run):
             image = source.convert("RGB")
         conditioned = pipe.image_processor.resize(image, 1024, 1024)
         pixels = pipe.image_processor.preprocess(image, 768, 768)
-        source_z = pipe._encode_vae_image(pixels.unsqueeze(2).to("cuda", torch.bfloat16), generator=None)
+        source_z = pipe._encode_vae_image(
+            pixels.unsqueeze(2).to("cuda", torch.bfloat16), generator=None
+        )
         condition_z = pipe._encode_vae_image(
-            pipe.image_processor.preprocess(conditioned, 1024, 1024).unsqueeze(2).to("cuda", torch.bfloat16),
+            pipe.image_processor.preprocess(conditioned, 1024, 1024)
+            .unsqueeze(2)
+            .to("cuda", torch.bfloat16),
             generator=None,
         )
         prompts = {"E": case["prompt"], "N": " ", "K": KEEP["K"], "K2": KEEP["K2"]}
@@ -49,7 +53,10 @@ def encode_cases(cases, run):
             text[name] = (embedding.cpu(), mask.cpu())
         source_rgb = ((pixels[0].float().clamp(-1, 1) + 1) * 127.5).permute(1, 2, 0)
         Image.fromarray(source_rgb.round().byte().numpy()).save(folder / "source.png")
-        torch.save(dict(source_z=source_z.cpu(), condition_z=condition_z.cpu(), text=text), folder / "cache.pt")
+        torch.save(
+            {"source_z": source_z.cpu(), "condition_z": condition_z.cpu(), "text": text},
+            folder / "cache.pt",
+        )
         complete(folder, "source.png", "cache.pt")
     del pipe
     gc.collect()
@@ -77,15 +84,14 @@ class Engine:
         condition = data["condition_z"].cuda()
         text = {name: tuple(value.cuda() for value in pair) for name, pair in data["text"].items()}
         noise = torch.randn(
-            data["source_z"].shape, generator=torch.Generator().manual_seed(case["seed"]), dtype=source.dtype
+            data["source_z"].shape,
+            generator=torch.Generator().manual_seed(case["seed"]),
+            dtype=source.dtype,
         ).cuda()
         pipe = self.pipe
-        if capture:
-            hook = SameStateProbe(pipe, source, condition, text, task, [16, 21, 26])
-        elif controller is not None:
-            hook = LearnedReuse(pipe, source, condition, text, task, controller)
-        else:
-            hook = None
+        hook = None
+        if capture or controller is not None:
+            hook = SamplingHook(pipe, source, condition, text, task, controller)
         with Image.open(case["source"]) as original_image:
             image = pipe.image_processor.resize(original_image.convert("RGB"), 1024, 1024)
         original_encode = pipe._encode_vae_image
@@ -103,25 +109,37 @@ class Engine:
         try:
             with hook if hook is not None else nullcontext():
                 result = pipe(
-                    image=image, height=768, width=768,
-                    prompt_embeds=text[task][0], prompt_embeds_mask=text[task][1],
-                    negative_prompt_embeds=text["N"][0], negative_prompt_embeds_mask=text["N"][1],
-                    true_cfg_scale=4.0, guidance_scale=None, num_inference_steps=50,
-                    max_sequence_length=512, latents=pack(noise),
+                    image=image,
+                    height=768,
+                    width=768,
+                    prompt_embeds=text[task][0],
+                    prompt_embeds_mask=text[task][1],
+                    negative_prompt_embeds=text["N"][0],
+                    negative_prompt_embeds_mask=text["N"][1],
+                    true_cfg_scale=GUIDANCE_SCALE,
+                    guidance_scale=None,
+                    num_inference_steps=INFERENCE_STEPS,
+                    max_sequence_length=512,
+                    latents=pack(noise),
                     generator=torch.Generator().manual_seed(case["seed"]),
                 ).images[0]
             torch.cuda.synchronize()
         finally:
             pipe._encode_vae_image = original_encode
-        assert calls == 1 and (hook is None or hook.count == 50)
+        assert calls == 1 and (hook is None or hook.count == INFERENCE_STEPS)
         elapsed = time.perf_counter() - start
         result.save(out / "output.png")
-        save(out / "result.json", dict(
-            seed=case["seed"], seconds=elapsed, trace=hook.records if hook is not None else [],
-        ))
+        save(
+            out / "result.json",
+            {
+                "seed": case["seed"],
+                "seconds": elapsed,
+                "trace": hook.records if hook is not None else [],
+            },
+        )
         files = ["output.png", "result.json"]
         if capture:
-            assert set(hook.snapshots) == {"16", "21", "26"}
-            torch.save(dict(states=hook.snapshots), out / "states.pt")
+            assert set(hook.snapshots) == {str(step) for step in REFRESH_STEPS}
+            torch.save({"states": hook.snapshots}, out / "states.pt")
             files.append("states.pt")
         complete(out, *files)

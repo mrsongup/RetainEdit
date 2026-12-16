@@ -4,16 +4,6 @@ import os
 import re
 from contextlib import contextmanager
 
-MODEL = "Qwen/Qwen-Image-Edit"
-REVISION = "ac7f9318f633fc4b5778c59367c8128225f1e3de"
-SEGMENTER = "ClementP/fundus-lesions-segmentation-unet_seresnext50_32x4d"
-SEGMENTER_REVISION = "a2cfcb594e483d8baa17f24e1152009641cb9847"
-KEEP = {
-    "K": "Keep this image unchanged. Preserve all existing structures, colors, textures, and details.",
-    "K2": "Keep the provided fundus photograph exactly as it is. Do not add, remove, move, recolor, or redraw any structures or details.",
-    "K3": "Return the supplied retinal photograph without any edits. Keep every visible vessel, background pattern, color, brightness, and image detail exactly as in the input; do not introduce or remove any findings.",
-}
-
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -27,7 +17,9 @@ def digest(path):
 def save(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    tmp.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     os.replace(tmp, path)
 
 
