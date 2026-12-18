@@ -1,4 +1,4 @@
-# RetainEdit
+# RetainEdit: Learning Where and What Frequency to Reuse in Retinal Lesion Editing
 
 **English** · [简体中文](README.zh-CN.md)
 
